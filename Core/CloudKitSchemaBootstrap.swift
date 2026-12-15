@@ -1,14 +1,13 @@
 #if DEBUG
 import CloudKit
 import Foundation
-import os
 
 /// Debug-only launch hook that creates the `Household` zone and its share, so CloudKit's
 /// Development environment creates the system record types the share needs.
 enum CloudKitSchemaBootstrap {
     static let launchArgument = "-BootstrapCloudKitSchema"
 
-    private static let logger = Logger(subsystem: "dev.willsawyerrrr.kintemp", category: "schema-bootstrap")
+    private static let logger = Log(category: "schema-bootstrap")
 
     /// Whether this launch asked for the bootstrap.
     static var isRequested: Bool {
@@ -21,6 +20,7 @@ enum CloudKitSchemaBootstrap {
         Task {
             let code = await run()
             fflush(stdout)
+            Telemetry.flush()
             exit(code)
         }
     }
@@ -42,7 +42,7 @@ enum CloudKitSchemaBootstrap {
 
     private static func report(_ line: String) {
         print(line)
-        logger.notice("\(line, privacy: .public)")
+        logger.notice(line)
     }
 }
 #endif

@@ -99,11 +99,23 @@ final class ReadingsModel {
     @discardableResult
     func syncHousehold() async -> SyncOutcome {
         guard let sync else { return .noData }
-        let pulled = try? await sync.pull()
+        let pulled: HouseholdPull?
+        do {
+            pulled = try await sync.pull()
+        } catch {
+            Log.cloudKit.error("Household pull failed", error: error)
+            pulled = nil
+        }
         await sync.flush()
         await profileSync?.flush()
         guard let pulled else { return .failed }
         let profilesChanged = profileSync?.pull() ?? false
+        Log.cloudKit.info(
+            "Household pulled",
+            attributes: [
+                "readings.added": .int(pulled.added.count), "readings.deleted": .int(pulled.deletedRecordNames.count),
+                "profiles.changed": .bool(profilesChanged),
+            ])
         let deleted = Set(pulled.deletedRecordNames)
         readings.removeAll { $0.recordName.map(deleted.contains) == true }
         health.remove(recordNames: pulled.deletedRecordNames)

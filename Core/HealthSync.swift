@@ -94,9 +94,17 @@ final class HealthSync {
         guard myProfile != nil else { return }
         let task = Task { @MainActor in
             if writer.writeStatus() == .notDetermined {
-                do { try await writer.requestAuthorization() } catch { accessProblem = error.localizedDescription }
+                do {
+                    try await writer.requestAuthorization()
+                    Log.health.info(
+                        "Health authorization requested", attributes: ["status": .string("\(writer.writeStatus())")])
+                } catch {
+                    Log.health.error("Health authorization request failed", error: error)
+                    accessProblem = error.localizedDescription
+                }
             }
             if writer.writeStatus() == .denied {
+                Log.health.warning("Health write access denied")
                 accessProblem = "Health access not granted. Enable it in Settings > Health > Data Access & Devices > Kintemp."
             } else if accessProblem?.hasPrefix("Health access not granted") == true {
                 accessProblem = nil
@@ -115,21 +123,39 @@ final class HealthSync {
         isFlushing = true
         defer { isFlushing = false }
         await requestAccess()
+        var writes = 0
         for sample in pending {
             guard pending.contains(sample) else { continue }
-            do { try await writer.write(sample) } catch { continue }
+            do {
+                try await writer.write(sample)
+            } catch {
+                Log.health.error("Health write failed", error: error)
+                continue
+            }
             pending.removeAll { $0.name == sample.name }
             written.insert(sample.name)
+            writes += 1
             persist()
         }
+        if writes > 0 { Log.health.info("Health samples written", attributes: ["count": .int(writes)]) }
         guard writer.writeStatus() == .authorized else {
+            if !pendingDeletions.isEmpty {
+                Log.health.warning(
+                    "Health deletions dropped without write access", attributes: ["count": .int(pendingDeletions.count)])
+            }
             pendingDeletions = []
             persist()
             return
         }
         while let name = pendingDeletions.first {
-            do { try await writer.delete(name: name) } catch { return }
+            do {
+                try await writer.delete(name: name)
+            } catch {
+                Log.health.error("Health deletion failed", error: error)
+                return
+            }
             pendingDeletions.removeAll { $0 == name }
+            Log.health.info("Health sample deleted")
             persist()
         }
     }

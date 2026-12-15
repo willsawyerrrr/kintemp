@@ -80,7 +80,10 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
             pendingEdits = [:]
             return
         }
-        guard target.isWritable else { return log("mask not writable \(target.hex)") }
+        guard target.isWritable else {
+            Log.bluetooth.error("Enabled-slot mask not writable")
+            return log("mask not writable \(target.hex)")
+        }
         inFlight = (target, edits)
         log("write mask \(target.hex)")
         peripheral.writeValue(target.payload, for: command, type: .withResponse)
@@ -90,14 +93,26 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
     private func verify(_ read: EnabledSlotMask) {
         guard let (mask, edits) = inFlight else { return }
         inFlight = nil
-        guard read == mask else { return log("mask mismatch \(read.hex)") }
+        guard read == mask else {
+            Log.bluetooth.warning("Enabled-slot mask mismatch after write")
+            return log("mask mismatch \(read.hex)")
+        }
         pendingEdits = pendingEdits.filter { edits[$0.key] != $0.value }
+        Log.bluetooth.info("Enabled-slot mask verified", attributes: ["slots.edited": .int(edits.count)])
         log("mask verified")
         if !pendingEdits.isEmpty { readEnabledSlots() }
     }
 
     private func log(_ message: String) { continuation.yield(.log(message)) }
-    private func set(_ state: ConnectionState) { continuation.yield(.state(state)) }
+    private func set(_ state: ConnectionState) {
+        Log.bluetooth.info("Connection state", attributes: ["state": .string("\(state)")])
+        continuation.yield(.state(state))
+    }
+
+    /// Logs a characteristic value that failed to parse, without its bytes, which can hold a reading.
+    private func malformed(_ kind: String, _ data: Data) {
+        Log.bluetooth.warning("Malformed \(kind)", attributes: ["bytes": .int(data.count)])
+    }
 
     private func connectIfPossible() {
         guard central.state == .poweredOn else { return }
@@ -133,6 +148,7 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
 
     private func didConnect(_ peripheral: CBPeripheral) {
         set(.connecting)
+        Log.bluetooth.info("Thermometer connected")
         log("connected")
         characteristics = [:]
         liveQueue = []
@@ -147,6 +163,7 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
         guard let clock = characteristics[clockUUID], characteristics[queueUUID] != nil,
             characteristics[temperatureUUID] != nil, characteristics[profileUUID] != nil
         else {
+            Log.bluetooth.error("Thermometer missing characteristics")
             log("missing characteristics")
             central.cancelPeripheralConnection(peripheral)
             return
@@ -155,6 +172,9 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
     }
 
     private func publish(_ update: ReadingAttributor.Update, _ peripheral: CBPeripheral) {
+        if !update.readings.isEmpty {
+            Log.bluetooth.info("Readings received", attributes: ["count": .int(update.readings.count)])
+        }
         for reading in update.readings { continuation.yield(.reading(reading)) }
         for measurement in update.needsCurrentProfile {
             liveQueue.append(measurement)
@@ -180,6 +200,7 @@ extension CoreThermometerClient: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
         guard let restored = (state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first else { return }
         adopt(restored)
+        Log.bluetooth.info("Thermometer restored")
         log("restored")
     }
 
@@ -199,12 +220,14 @@ extension CoreThermometerClient: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral disconnected: CBPeripheral, error: Error?) {
+        Log.bluetooth.info("Thermometer disconnected", attributes: Log.exceptionAttributes(error))
         log("disconnected \(error?.localizedDescription ?? "")")
         polling = false
         connectIfPossible()
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: Error?) {
+        Log.bluetooth.error("Thermometer connection failed", error: error)
         log("connect failed \(error?.localizedDescription ?? "")")
         connectIfPossible()
     }
@@ -230,6 +253,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         _ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?
     ) {
         if let error {
+            Log.bluetooth.error("Temperature subscription failed", error: error)
             log("subscribe failed \(error.localizedDescription)")
         } else if characteristic.uuid == temperatureUUID, characteristic.isNotifying {
             set(.connected)
@@ -242,6 +266,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         guard characteristic.uuid == commandUUID else { return }
         if let error {
             inFlight = nil
+            Log.bluetooth.error("Enabled-slot mask write failed", error: error)
             return log("mask write failed \(error.localizedDescription)")
         }
         if let mask = characteristics[enabledSlotsUUID] { peripheral.readValue(for: mask) }
@@ -251,13 +276,19 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         _ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?
     ) {
         if let error {
+            Log.bluetooth.error(
+                "Characteristic read failed", error: error,
+                attributes: ["characteristic": .string(characteristic.uuid.uuidString)])
             log("error on \(characteristic.uuid): \(error.localizedDescription)")
             return
         }
         let data = characteristic.value ?? Data()
         switch characteristic.uuid {
         case clockUUID:
-            guard data.count == 4 else { return log("bad clock \(data.hex)") }
+            guard data.count == 4 else {
+                malformed("clock", data)
+                return log("bad clock \(data.hex)")
+            }
             let clock = Double(data.uint32BE(at: 0))
             let offset = now().timeIntervalSince1970.rounded() - clock
             log("clock \(Int(clock)) offset \(Int(offset))s")
@@ -270,6 +301,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
             }
         case queueUUID:
             guard let read = QueueRead(data) else {
+                malformed("record", data)
                 log("bad record \(data.hex)")
                 guard polling else { return }
                 polling = false
@@ -290,16 +322,23 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         case enabledSlotsUUID:
             guard let mask = EnabledSlotMask(data) else {
                 inFlight = nil
+                malformed("mask", data)
                 return log("bad mask \(data.hex)")
             }
             if inFlight != nil { verify(mask) } else { writeEdits(onto: mask, peripheral) }
             continuation.yield(.enabledSlots(mask, pending: pendingEdits))
         case temperatureUUID:
-            guard let measurement = TemperatureMeasurement(data) else { return log("bad indication \(data.hex)") }
+            guard let measurement = TemperatureMeasurement(data) else {
+                malformed("indication", data)
+                return log("bad indication \(data.hex)")
+            }
             log("indication \(String(format: "%.1f", measurement.celsius)) ts=\(measurement.timestamp)")
             publish(attributor.receive(measurement, at: now().timeIntervalSince1970), peripheral)
         case profileUUID:
-            guard data.count == 2, !liveQueue.isEmpty else { return log("bad profile \(data.hex)") }
+            guard data.count == 2, !liveQueue.isEmpty else {
+                malformed("profile", data)
+                return log("bad profile \(data.hex)")
+            }
             let measurement = liveQueue.removeFirst()
             let profile = Int(data.uint16BE(at: 0))
             log("live profile \(profile)")

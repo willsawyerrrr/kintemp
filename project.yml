@@ -12,11 +12,23 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+packages:
+  OpenTelemetryCore:
+    url: https://github.com/open-telemetry/opentelemetry-swift-core
+    from: 2.6.0
+  OpenTelemetry:
+    url: https://github.com/open-telemetry/opentelemetry-swift
+    from: 2.6.0
 targets:
   Kintemp:
     type: application
     platform: iOS
     sources: [App, Core]
+    dependencies:
+      - package: OpenTelemetryCore
+        products: [OpenTelemetryApi, OpenTelemetrySdk]
+      - package: OpenTelemetry
+        product: OpenTelemetryProtocolExporterHTTP
     info:
       path: App/Info.plist
       properties:
