@@ -11,6 +11,10 @@ struct KintempApp: App {
     @State private var invitations: AppInvitations?
 
     init() {
+        if !Self.isTesting {
+            Telemetry.bootstrap(namespace: "kintemp", service: "ios")
+            Log.info("Launched")
+        }
         #if DEBUG
         if CloudKitSchemaBootstrap.isRequested { CloudKitSchemaBootstrap.runAndExit() }
         #endif
@@ -26,7 +30,13 @@ struct KintempApp: App {
                 book: profiles, sync: cloud, log: { line in Task { @MainActor in model.log(line) } })
         }
         RemoteChanges.shared.handler = { await model.syncHousehold() }
-        if let cloud { Task { await cloud.ensureSubscriptions() } }
+        if let cloud {
+            Task {
+                for error in await cloud.ensureSubscriptions() {
+                    Log.cloudKit.error("Household subscription failed", error: error)
+                }
+            }
+        }
         _invitations = State(
             initialValue: cloud.map { cloud in
                 AppInvitations(
@@ -60,9 +70,13 @@ struct KintempApp: App {
         }
     }
 
+    private static var isTesting: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     /// `nil` under test, where the app has no iCloud entitlement.
     private static func makeCloud() -> CloudKitHouseholdSync? {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+        guard !isTesting,
             let directory = try? FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         else { return nil }

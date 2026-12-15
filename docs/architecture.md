@@ -227,6 +227,24 @@ ReadingsModel ──▶ ReadingSyncCoordinator ──▶ ReadingStore (local out
   needs the Push Notifications capability) and declare the
   `iCloud.dev.willsawyerrrr.kintemp` CloudKit container.
 
+## Telemetry
+
+`App/Telemetry/` is platform's
+[Swift telemetry template](https://github.com/willsawyerrrr/platform/tree/main/templates/swift),
+copied verbatim (change it there). `KintempApp` bootstraps it at launch (not
+under tests) with namespace `kintemp` and service `ios`; it exports logs and
+traces to the telemetry relay, `https://telemetry.willsawyerrrr.dev`, which
+forwards them to Grafana Cloud. An empty `TelemetryEndpoint` Info.plist key
+disables export.
+
+`Log.bluetooth`, `Log.health` and `Log.cloudKit` (`Core/LogCategories.swift`)
+record the connection lifecycle, Bluetooth errors and malformed values (byte
+counts only), Health authorization and write/deletion outcomes, and CloudKit
+pull, upload, subscription and sharing outcomes. Telemetry never carries
+temperatures, raw characteristic bytes or profile names; the in-app debug log
+is separate and stays on the device. View it in Grafana Cloud → Explore: Loki
+`{service_namespace="kintemp"}` for logs, Tempo for traces.
+
 ## CloudKit schema
 
 `CloudKit/schema.ckdb` mirrors the Development environment of the

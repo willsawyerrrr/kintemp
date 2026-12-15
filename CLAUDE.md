@@ -15,6 +15,10 @@ household sharing lives in `Core/` behind `HouseholdSync`.
   offset, filter, dedupe), the `ThermometerClient` protocol, and the
   CoreBluetooth `CoreThermometerClient`.
 - `App/` — SwiftUI app, `ReadingsModel`, `ReadingsView`, `Info.plist`.
+- `App/Telemetry/` — platform's Swift telemetry template, copied verbatim;
+  bootstrapped in `KintempApp.init` (namespace `kintemp`, service `ios`). Log
+  through `Log.bluetooth`, `Log.health`, `Log.cloudKit`. Never log
+  temperatures, raw thermometer bytes or profile names (health data).
 - `Tests/` — Swift Testing suites with real captured fixtures.
 - `docs/protocol.md` — the thermometer's GATT protocol and sync routine.
   `docs/architecture.md` — code structure.

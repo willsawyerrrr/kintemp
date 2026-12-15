@@ -23,6 +23,7 @@ final class CloudKitHouseholdSharing: HouseholdSharing {
 
     private func createShare() async throws -> CKShare {
         let status = try await container.accountStatus()
+        Log.cloudKit.info("iCloud account status", attributes: ["status": .string(status.name)])
         log("share: iCloud account \(status.name)")
         guard status == .available else { throw ICloudUnavailableError(status: status.name) }
         let sharedZone = try await container.sharedCloudDatabase.allRecordZones()
@@ -54,11 +55,13 @@ final class CloudKitHouseholdSharing: HouseholdSharing {
             saving: [share], deleting: [], savePolicy: .ifServerRecordUnchanged)
         guard let result = saveResults[share.recordID] else { throw CKError(.unknownItem) }
         guard let saved = try result.get() as? CKShare else { throw CKError(.internalError) }
+        Log.cloudKit.info("Household share saved")
         log("share: saved")
         return saved
     }
 
     func accept(_ metadata: CKShare.Metadata) async throws {
         _ = try await container.accept(metadata)
+        Log.cloudKit.info("Household share accepted")
     }
 }

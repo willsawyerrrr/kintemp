@@ -85,6 +85,7 @@ final class HouseholdInvitations<Sharing: HouseholdSharing> {
 extension HouseholdInvitations {
     private func report(_ prefix: String, _ error: Error) {
         let description = error.cloudKitDescription
+        Log.cloudKit.error(prefix, error: error)
         log("\(prefix): \(description)")
         errorMessage = [prefix + ":", error.friendlyExplanation, description].compactMap { $0 }.joined(separator: "\n")
     }

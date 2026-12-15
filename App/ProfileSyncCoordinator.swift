@@ -28,6 +28,7 @@ final class ProfileSyncCoordinator {
             do {
                 book.finishUpload(of: profile, result: try await sync.uploadProfile(profile))
             } catch {
+                Log.cloudKit.error("Household profile upload failed", error: error, attributes: ["slot": .int(profile.slot)])
                 log("profile \(profile.slot) not saved to the household, will retry: \(error)")
                 return false
             }

@@ -82,11 +82,21 @@ final class ReadingSyncCoordinator {
 
     private func flushOnce() async -> Bool {
         for name in store.pendingDeletions {
-            do { try await sync.delete(recordName: name) } catch { return false }
+            do {
+                try await sync.delete(recordName: name)
+            } catch {
+                Log.cloudKit.error("Household reading deletion failed", error: error)
+                return false
+            }
             store.markDeletionsDone([name])
         }
         for reading in store.pending where !store.isDeleted(reading.recordName) {
-            do { try await sync.upload(reading) } catch { return false }
+            do {
+                try await sync.upload(reading)
+            } catch {
+                Log.cloudKit.error("Household reading upload failed", error: error)
+                return false
+            }
             if store.isDeleted(reading.recordName) {
                 store.queueDeletion(reading.recordName)
                 flushRequested = true
