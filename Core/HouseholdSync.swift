@@ -71,16 +71,30 @@ final class ReadingSyncCoordinator {
             flushRequested = true
             return false
         }
+        guard !store.pending.isEmpty || !store.pendingDeletions.isEmpty else { return true }
         isFlushing = true
         defer { isFlushing = false }
-        repeat {
-            flushRequested = false
-            guard await flushOnce() else { return false }
-        } while flushRequested
-        return true
+        return await Telemetry.withSpan("household.push") { span in
+            var done = (deletions: 0, uploads: 0)
+            defer {
+                span.setAttribute(key: "household.readings.deleted", value: done.deletions)
+                span.setAttribute(key: "household.readings.uploaded", value: done.uploads)
+            }
+            repeat {
+                flushRequested = false
+                guard await flushOnce(&done) else {
+                    span.setAttribute(key: "outcome", value: "failed")
+                    span.status = .error(description: "failed")
+                    return false
+                }
+            } while flushRequested
+            span.setAttribute(key: "outcome", value: "completed")
+            return true
+        }
     }
 
-    private func flushOnce() async -> Bool {
+    /// Deletes queued household copies, then uploads the outbox, counting each success in `done`.
+    private func flushOnce(_ done: inout (deletions: Int, uploads: Int)) async -> Bool {
         for name in store.pendingDeletions {
             do {
                 try await sync.delete(recordName: name)
@@ -89,6 +103,7 @@ final class ReadingSyncCoordinator {
                 return false
             }
             store.markDeletionsDone([name])
+            done.deletions += 1
         }
         for reading in store.pending where !store.isDeleted(reading.recordName) {
             do {
@@ -103,6 +118,7 @@ final class ReadingSyncCoordinator {
             } else {
                 store.markUploaded([reading.recordName])
             }
+            done.uploads += 1
         }
         return true
     }
@@ -110,9 +126,13 @@ final class ReadingSyncCoordinator {
     /// Stores household readings not yet held locally and not deleted, removes those the household deleted,
     /// and returns both.
     func pull() async throws -> HouseholdPull {
-        let changes = try await sync.fetchChanges()
-        changes.deletedRecordNames.forEach(store.discard)
-        let added = changes.readings.filter { store.add($0, uploaded: true) }.map(\.reading)
-        return HouseholdPull(added: added, deletedRecordNames: changes.deletedRecordNames)
+        try await Telemetry.withSpan("household.pull") { span in
+            let changes = try await sync.fetchChanges()
+            changes.deletedRecordNames.forEach(store.discard)
+            let added = changes.readings.filter { store.add($0, uploaded: true) }.map(\.reading)
+            span.setAttribute(key: "household.readings.added", value: added.count)
+            span.setAttribute(key: "household.readings.removed", value: changes.deletedRecordNames.count)
+            return HouseholdPull(added: added, deletedRecordNames: changes.deletedRecordNames)
+        }
     }
 }

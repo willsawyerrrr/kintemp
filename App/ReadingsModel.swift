@@ -99,6 +99,15 @@ final class ReadingsModel {
     @discardableResult
     func syncHousehold() async -> SyncOutcome {
         guard let sync else { return .noData }
+        return await Telemetry.withSpan("household.sync") { span in
+            let outcome = await syncHousehold(sync)
+            span.setAttribute(key: "outcome", value: "\(outcome)")
+            if outcome == .failed { span.status = .error(description: "pull failed") }
+            return outcome
+        }
+    }
+
+    private func syncHousehold(_ sync: ReadingSyncCoordinator) async -> SyncOutcome {
         let pulled: HouseholdPull?
         do {
             pulled = try await sync.pull()

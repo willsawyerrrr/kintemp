@@ -245,7 +245,36 @@ record the connection lifecycle, Bluetooth errors and malformed values (byte
 counts only), Health authorization and write/deletion outcomes, and CloudKit
 pull, upload, subscription and sharing outcomes. Telemetry never carries
 temperatures, raw characteristic bytes or profile names; the in-app debug log
-is separate and stays on the device. View it in Grafana Cloud → Explore: Loki
+is separate and stays on the device.
+
+Spans time the key operations. Core calls `Telemetry.withSpan` directly (Core
+and App are one module); `App/Spans.swift` adds `Telemetry.withCloudKitSpan` (a
+client span that sets `error.type` to the `CKError` code when it throws) and
+`OperationSpan`, for operations spread across CoreBluetooth delegate callbacks.
+Every span carries counts, outcomes and error codes only.
+
+| Span                            | Kind     | Attributes                                                                                                                                                                                                                                                                                                             |
+| ------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `thermometer.sync`              | internal | From connecting until the queue poll ends; events `characteristics.discovered`, `clock.read`; `thermometer.records`, `thermometer.readings`, `outcome` (`completed`, `disconnected`, `reconnected`, `missing_characteristics`, `malformed_clock`, `malformed_record`, `read_failed`). Its logs carry its trace context |
+| `thermometer.slot_mask.write`   | client   | `thermometer.slots.edited`, `outcome` (`verified`, `mismatch`, `write_failed`, `malformed`, `disconnected`, `reconnected`)                                                                                                                                                                                             |
+| `health.authorization.request`  | internal | `health.write_status`                                                                                                                                                                                                                                                                                                  |
+| `health.flush`                  | internal | `health.write_status`, `health.samples.written`, `health.samples.failed`, `health.deletions.completed`, `health.deletions.failed`, `health.deletions.dropped`                                                                                                                                                          |
+| `household.sync`                | internal | `syncHousehold()`: `outcome` (`newData`, `noData`, `failed`)                                                                                                                                                                                                                                                           |
+| `household.pull`                | internal | `household.readings.added`, `household.readings.removed`                                                                                                                                                                                                                                                               |
+| `household.push`                | internal | Only with work queued; `household.readings.deleted`, `household.readings.uploaded`, `outcome`                                                                                                                                                                                                                          |
+| `household.profiles.push`       | internal | Only with profiles pending; `household.profiles.uploaded`, `outcome`                                                                                                                                                                                                                                                   |
+| `cloudkit.zone.resolve`         | client   | Only before the zone is cached; `cloudkit.database` (`shared`, `private`)                                                                                                                                                                                                                                              |
+| `cloudkit.changes.fetch`        | client   | `cloudkit.pages`, `cloudkit.token_expired`, `cloudkit.readings.changed`, `cloudkit.readings.deleted`, `cloudkit.profiles.changed`                                                                                                                                                                                      |
+| `cloudkit.reading.save`         | client   | `cloudkit.duplicate`                                                                                                                                                                                                                                                                                                   |
+| `cloudkit.reading.delete`       | client   | `cloudkit.already_deleted`                                                                                                                                                                                                                                                                                             |
+| `cloudkit.profile.save`         | client   | `cloudkit.attempts`, `outcome` (`saved`, `household_newer`)                                                                                                                                                                                                                                                            |
+| `cloudkit.subscriptions.ensure` | client   | `cloudkit.failures`                                                                                                                                                                                                                                                                                                    |
+| `cloudkit.share.prepare`        | client   | `cloudkit.account_status`, `cloudkit.database`, `outcome` (`created`, `reused`)                                                                                                                                                                                                                                        |
+| `cloudkit.share.accept`         | client   |                                                                                                                                                                                                                                                                                                                        |
+
+Failed spans have the error status and, for `cloudkit.*` spans, `error.type`.
+
+View telemetry in Grafana Cloud → Explore: Loki
 `{service_namespace="kintemp"}` for logs (crashes:
 `{service_namespace="kintemp"} | event_name="app.crash"`), Tempo for traces.
 

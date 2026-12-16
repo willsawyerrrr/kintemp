@@ -26,29 +26,56 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
 
     func upload(_ reading: SyncReading) async throws {
         let (database, zoneID) = try await resolveLocation()
-        let record = Self.record(for: reading, in: zoneID)
-        let (saveResults, _) = try await database.modifyRecords(
-            saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
-        for result in saveResults.values {
-            if case .failure(let error) = result, !Self.isDuplicate(error) { throw error }
+        try await Telemetry.withCloudKitSpan("cloudkit.reading.save") { span in
+            let record = Self.record(for: reading, in: zoneID)
+            let (saveResults, _) = try await database.modifyRecords(
+                saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
+            for result in saveResults.values {
+                guard case .failure(let error) = result else { continue }
+                guard Self.isDuplicate(error) else { throw error }
+                span.setAttribute(key: "cloudkit.duplicate", value: true)
+            }
         }
     }
 
     func delete(recordName: String) async throws {
         let (database, zoneID) = try await resolveLocation()
-        let (_, deleteResults) = try await database.modifyRecords(
-            saving: [], deleting: [CKRecord.ID(recordName: recordName, zoneID: zoneID)])
-        for result in deleteResults.values {
-            if case .failure(let error) = result, !Self.isAlreadyDeleted(error) { throw error }
+        try await Telemetry.withCloudKitSpan("cloudkit.reading.delete") { span in
+            let (_, deleteResults) = try await database.modifyRecords(
+                saving: [], deleting: [CKRecord.ID(recordName: recordName, zoneID: zoneID)])
+            for result in deleteResults.values {
+                guard case .failure(let error) = result else { continue }
+                guard Self.isAlreadyDeleted(error) else { throw error }
+                span.setAttribute(key: "cloudkit.already_deleted", value: true)
+            }
         }
     }
 
     func fetchChanges() async throws -> HouseholdChanges {
         let (database, zoneID) = try await resolveLocation()
+        return try await Telemetry.withCloudKitSpan("cloudkit.changes.fetch") { span in
+            let fetch = try await fetchChanges(database, zoneID)
+            span.setAttribute(key: "cloudkit.pages", value: fetch.pages)
+            span.setAttribute(key: "cloudkit.token_expired", value: fetch.tokenExpired)
+            span.setAttribute(key: "cloudkit.readings.changed", value: fetch.changes.readings.count)
+            span.setAttribute(key: "cloudkit.readings.deleted", value: fetch.changes.deletedRecordNames.count)
+            span.setAttribute(key: "cloudkit.profiles.changed", value: fetch.profiles)
+            return fetch.changes
+        }
+    }
+
+    /// The zone's changes since the stored token, with the number of pages and profile changes fetched and
+    /// whether the token had expired.
+    private func fetchChanges(_ database: CKDatabase, _ zoneID: CKRecordZone.ID) async throws
+        -> (changes: HouseholdChanges, pages: Int, profiles: Int, tokenExpired: Bool)
+    {
         var readings: [SyncReading] = []
         var deleted: [String] = []
         var token = loadToken()
         var moreComing = true
+        var pages = 0
+        var profiles = 0
+        var tokenExpired = false
         while moreComing {
             let changes: (
                 modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, Error>],
@@ -62,6 +89,8 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
                 token = nil
                 readings = []
                 deleted = []
+                profiles = 0
+                tokenExpired = true
                 discardFetchedProfileChanges()
                 saveToken(nil)
                 continue
@@ -72,43 +101,53 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
                     readings.append(reading)
                 } else if let change = Self.profileChange(from: record) {
                     appendFetchedProfileChange(change)
+                    profiles += 1
                 }
             }
             for deletion in changes.deletions where deletion.recordType == Self.profileRecordType {
                 if let slot = Self.profileSlot(recordName: deletion.recordID.recordName) {
                     appendFetchedProfileChange(.reset(slot: slot))
+                    profiles += 1
                 }
             }
             deleted += changes.deletions.filter { $0.recordType == Self.recordType }.map(\.recordID.recordName)
             token = changes.changeToken
             moreComing = changes.moreComing
+            pages += 1
         }
         saveToken(token)
-        return HouseholdChanges(readings: readings, deletedRecordNames: deleted)
+        return (HouseholdChanges(readings: readings, deletedRecordNames: deleted), pages, profiles, tokenExpired)
     }
 
     func uploadProfile(_ profile: Profile) async throws -> ProfileChange {
         let (database, zoneID) = try await resolveLocation()
-        var record = Self.profileRecord(for: profile, in: zoneID)
-        for _ in 0..<3 {
-            let (saveResults, _) = try await database.modifyRecords(
-                saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
-            guard let result = saveResults[record.recordID] else { throw CKError(.unknownItem) }
-            switch result {
-            case .success(let saved):
-                guard let change = Self.profileChange(from: saved) else { throw CKError(.partialFailure) }
-                return change
-            case .failure(let error):
-                guard let error = error as? CKError, error.code == .serverRecordChanged,
-                    let server = error.serverRecord, let remote = Self.profileChange(from: server),
-                    case .upsert(_, _, _, let remoteModifiedAt) = remote
-                else { throw error }
-                if remoteModifiedAt >= profile.modifiedAt ?? .distantPast { return remote }
-                Self.fill(server, from: profile)
-                record = server
+        return try await Telemetry.withCloudKitSpan("cloudkit.profile.save") { span in
+            var record = Self.profileRecord(for: profile, in: zoneID)
+            for attempt in 1...3 {
+                span.setAttribute(key: "cloudkit.attempts", value: attempt)
+                let (saveResults, _) = try await database.modifyRecords(
+                    saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
+                guard let result = saveResults[record.recordID] else { throw CKError(.unknownItem) }
+                switch result {
+                case .success(let saved):
+                    guard let change = Self.profileChange(from: saved) else { throw CKError(.partialFailure) }
+                    span.setAttribute(key: "outcome", value: "saved")
+                    return change
+                case .failure(let error):
+                    guard let error = error as? CKError, error.code == .serverRecordChanged,
+                        let server = error.serverRecord, let remote = Self.profileChange(from: server),
+                        case .upsert(_, _, _, let remoteModifiedAt) = remote
+                    else { throw error }
+                    if remoteModifiedAt >= profile.modifiedAt ?? .distantPast {
+                        span.setAttribute(key: "outcome", value: "household_newer")
+                        return remote
+                    }
+                    Self.fill(server, from: profile)
+                    record = server
+                }
             }
+            throw CKError(.serverRecordChanged)
         }
-        throw CKError(.serverRecordChanged)
     }
 
     func takeProfileChanges() -> [ProfileChange] {
@@ -188,15 +227,14 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
     /// The shared zone when this phone is a member; otherwise the zone this phone owns, created on demand.
     private func resolveLocation() async throws -> (database: CKDatabase, zoneID: CKRecordZone.ID) {
         if let location { return location }
-        let shared = try await container.sharedCloudDatabase.allRecordZones()
-            .first { $0.zoneID.zoneName == Self.zoneName }
-        let resolved: (CKDatabase, CKRecordZone.ID)
-        if let shared {
-            resolved = (container.sharedCloudDatabase, shared.zoneID)
-        } else {
+        let resolved = try await Telemetry.withCloudKitSpan("cloudkit.zone.resolve") { span in
+            let shared = try await container.sharedCloudDatabase.allRecordZones()
+                .first { $0.zoneID.zoneName == Self.zoneName }
+            span.setAttribute(key: "cloudkit.database", value: shared == nil ? "private" : "shared")
+            if let shared { return (container.sharedCloudDatabase, shared.zoneID) }
             let zone = CKRecordZone(zoneName: Self.zoneName)
             _ = try await container.privateCloudDatabase.modifyRecordZones(saving: [zone], deleting: [])
-            resolved = (container.privateCloudDatabase, zone.zoneID)
+            return (container.privateCloudDatabase, zone.zoneID)
         }
         location = resolved
         return resolved

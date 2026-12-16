@@ -20,8 +20,16 @@ struct CloudKitSubscriptionDatabase: SubscriptionDatabase {
 extension CloudKitHouseholdSync {
     /// Subscribes the private and shared databases to changes, once each; returns any failures.
     func ensureSubscriptions() async -> [Error] {
-        await HouseholdSubscriptions.ensure(
-            private: CloudKitSubscriptionDatabase(database: container.privateCloudDatabase),
-            shared: CloudKitSubscriptionDatabase(database: container.sharedCloudDatabase))
+        await Telemetry.withSpan("cloudkit.subscriptions.ensure", kind: .client) { span in
+            let errors = await HouseholdSubscriptions.ensure(
+                private: CloudKitSubscriptionDatabase(database: container.privateCloudDatabase),
+                shared: CloudKitSubscriptionDatabase(database: container.sharedCloudDatabase))
+            span.setAttribute(key: "cloudkit.failures", value: errors.count)
+            if let error = errors.first {
+                span.setAttribute(key: "error.type", value: error.errorType)
+                span.status = .error(description: "\(errors.count) subscription failures")
+            }
+            return errors
+        }
     }
 }

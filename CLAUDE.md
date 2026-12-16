@@ -18,8 +18,11 @@ household sharing lives in `Core/` behind `HouseholdSync`.
 - `App/Telemetry/` — platform's Swift telemetry template, copied verbatim;
   bootstrapped in `KintempApp.init` (namespace `kintemp`, service `ios`), which
   also reports MetricKit crashes and hangs. Log through `Log.bluetooth`,
-  `Log.health`, `Log.cloudKit`. Never log
-  temperatures, raw thermometer bytes or profile names (health data).
+  `Log.health`, `Log.cloudKit`; trace operations with `Telemetry.withSpan`
+  (`Telemetry.withCloudKitSpan` for CloudKit calls, `OperationSpan` across
+  delegate callbacks; see `docs/architecture.md`). Never log or put in span
+  names or attributes temperatures, raw thermometer bytes or profile names
+  (health data).
 - `Tests/` — Swift Testing suites with real captured fixtures.
 - `docs/protocol.md` — the thermometer's GATT protocol and sync routine.
   `docs/architecture.md` — code structure.
