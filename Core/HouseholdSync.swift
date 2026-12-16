@@ -74,7 +74,7 @@ final class ReadingSyncCoordinator {
         guard !store.pending.isEmpty || !store.pendingDeletions.isEmpty else { return true }
         isFlushing = true
         defer { isFlushing = false }
-        return await Telemetry.withSpan("household.push") { span in
+        return await Telemetry.withScrubbedSpan("household.push") { span in
             var done = (deletions: 0, uploads: 0)
             defer {
                 span.setAttribute(key: "household.readings.deleted", value: done.deletions)
@@ -99,7 +99,7 @@ final class ReadingSyncCoordinator {
             do {
                 try await sync.delete(recordName: name)
             } catch {
-                Log.cloudKit.error("Household reading deletion failed", error: error)
+                Log.cloudKit.error("Household reading deletion failed", cause: error)
                 return false
             }
             store.markDeletionsDone([name])
@@ -109,7 +109,7 @@ final class ReadingSyncCoordinator {
             do {
                 try await sync.upload(reading)
             } catch {
-                Log.cloudKit.error("Household reading upload failed", error: error)
+                Log.cloudKit.error("Household reading upload failed", cause: error)
                 return false
             }
             if store.isDeleted(reading.recordName) {
@@ -126,7 +126,7 @@ final class ReadingSyncCoordinator {
     /// Stores household readings not yet held locally and not deleted, removes those the household deleted,
     /// and returns both.
     func pull() async throws -> HouseholdPull {
-        try await Telemetry.withSpan("household.pull") { span in
+        try await Telemetry.withScrubbedSpan("household.pull") { span in
             let changes = try await sync.fetchChanges()
             changes.deletedRecordNames.forEach(store.discard)
             let added = changes.readings.filter { store.add($0, uploaded: true) }.map(\.reading)
