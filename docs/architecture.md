@@ -235,7 +235,10 @@ copied verbatim (change it there). `KintempApp` bootstraps it at launch (not
 under tests) with namespace `kintemp` and service `ios`; it exports logs and
 traces to the telemetry relay, `https://telemetry.willsawyerrrr.dev`, which
 forwards them to Grafana Cloud. An empty `TelemetryEndpoint` Info.plist key
-disables export.
+disables export. It also reports MetricKit crash, hang, CPU, disk-write and
+launch diagnostics, usually at the next launch, as log records with
+`event.name` `app.crash`, `app.hang` and so on (unsymbolicated; see the
+template's README to symbolicate).
 
 `Log.bluetooth`, `Log.health` and `Log.cloudKit` (`Core/LogCategories.swift`)
 record the connection lifecycle, Bluetooth errors and malformed values (byte
@@ -243,7 +246,8 @@ counts only), Health authorization and write/deletion outcomes, and CloudKit
 pull, upload, subscription and sharing outcomes. Telemetry never carries
 temperatures, raw characteristic bytes or profile names; the in-app debug log
 is separate and stays on the device. View it in Grafana Cloud → Explore: Loki
-`{service_namespace="kintemp"}` for logs, Tempo for traces.
+`{service_namespace="kintemp"}` for logs (crashes:
+`{service_namespace="kintemp"} | event_name="app.crash"`), Tempo for traces.
 
 ## CloudKit schema
 
