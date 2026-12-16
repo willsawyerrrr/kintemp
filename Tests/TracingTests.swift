@@ -70,9 +70,9 @@ private final class SpanRecorder: SpanProcessor, @unchecked Sendable {
         #expect(spans.isEmpty)
     }
 
-    @Test func cloudKitSpanIsClientAndRecordsErrorCode() async {
+    @Test func clientSpanRecordsErrorType() async {
         let spans = await traced {
-            _ = try? await Telemetry.withCloudKitSpan("cloudkit.test") { _ in throw CKError(.networkFailure) }
+            _ = try? await Telemetry.withSpan("cloudkit.test", kind: .client) { _ in throw CKError(.networkFailure) }
         }
         let span = spans.first { $0.name == "cloudkit.test" }
         #expect(span?.kind == .client)
@@ -97,7 +97,7 @@ private final class SpanRecorder: SpanProcessor, @unchecked Sendable {
         #expect(String(describing: error).contains(recordName))
         var thrown: (any Error)?
         let spans = await traced {
-            do { try await Telemetry.withCloudKitSpan("cloudkit.scrub") { _ in throw error } } catch { thrown = error }
+            do { try await Telemetry.withSpan("cloudkit.scrub", kind: .client) { _ in throw error } } catch { thrown = error }
         }
         let span = try #require(spans.first { $0.name == "cloudkit.scrub" })
         let exported = "\(span.status) \(span.events.map(\.attributes)) \(span.attributes)"
