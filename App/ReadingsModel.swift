@@ -99,7 +99,7 @@ final class ReadingsModel {
     @discardableResult
     func syncHousehold() async -> SyncOutcome {
         guard let sync else { return .noData }
-        return await Telemetry.withScrubbedSpan("household.sync") { span in
+        return await Telemetry.withSpan("household.sync") { span in
             let outcome = await syncHousehold(sync)
             span.setAttribute(key: "outcome", value: "\(outcome)")
             if outcome == .failed { span.status = .error(description: "pull failed") }
@@ -112,7 +112,7 @@ final class ReadingsModel {
         do {
             pulled = try await sync.pull()
         } catch {
-            Log.cloudKit.error("Household pull failed", cause: error)
+            Log.cloudKit.error("Household pull failed", error: error)
             pulled = nil
         }
         await sync.flush()

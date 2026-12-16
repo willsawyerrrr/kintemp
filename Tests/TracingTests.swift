@@ -115,16 +115,16 @@ private final class SpanRecorder: SpanProcessor, @unchecked Sendable {
     }
 
     @Test func logExceptionAttributesCarryCodesOnly() {
-        let attributes = Log.exceptionAttributes(scrubbing: partialFailure())
-        #expect(attributes["exception.type"] == .string("CKError.partialFailure"))
+        let attributes = Log.exceptionAttributes(partialFailure())
+        #expect(!"\(attributes)".contains("reading-"))
         #expect(attributes["exception.message"] == .string("CKError 2 partialFailure {CKError 11 unknownItem ×2}"))
-        #expect(Log.exceptionAttributes(scrubbing: nil).isEmpty)
+        #expect(Log.exceptionAttributes(nil).isEmpty)
     }
 
     @Test func exportDescriptionOmitsNonCloudKitErrorText() {
         let error = NSError(domain: "com.apple.healthkit", code: 5, userInfo: [NSLocalizedDescriptionKey: "36.4 °C"])
         #expect(error.exportDescription == "com.apple.healthkit 5")
-        #expect(!String(describing: error.scrubbed as NSError).contains("36.4"))
+        #expect(!"\(Log.exceptionAttributes(error))".contains("36.4"))
     }
 }
 

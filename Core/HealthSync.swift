@@ -95,14 +95,14 @@ final class HealthSync {
         let task = Task { @MainActor in
             if writer.writeStatus() == .notDetermined {
                 do {
-                    try await Telemetry.withScrubbedSpan("health.authorization.request") { span in
+                    try await Telemetry.withSpan("health.authorization.request") { span in
                         try await writer.requestAuthorization()
                         span.setAttribute(key: "health.write_status", value: "\(writer.writeStatus())")
                     }
                     Log.health.info(
                         "Health authorization requested", attributes: ["status": .string("\(writer.writeStatus())")])
                 } catch {
-                    Log.health.error("Health authorization request failed", cause: error)
+                    Log.health.error("Health authorization request failed", error: error)
                     accessProblem = error.localizedDescription
                 }
             }
@@ -125,7 +125,7 @@ final class HealthSync {
         guard !isFlushing, !pending.isEmpty || !pendingDeletions.isEmpty else { return }
         isFlushing = true
         defer { isFlushing = false }
-        await Telemetry.withScrubbedSpan("health.flush") { span in
+        await Telemetry.withSpan("health.flush") { span in
             await requestAccess()
             span.setAttribute(key: "health.write_status", value: "\(writer.writeStatus())")
             var writes = 0
@@ -135,7 +135,7 @@ final class HealthSync {
                 do {
                     try await writer.write(sample)
                 } catch {
-                    Log.health.error("Health write failed", cause: error)
+                    Log.health.error("Health write failed", error: error)
                     failures += 1
                     continue
                 }
@@ -164,7 +164,7 @@ final class HealthSync {
                 do {
                     try await writer.delete(name: name)
                 } catch {
-                    Log.health.error("Health deletion failed", cause: error)
+                    Log.health.error("Health deletion failed", error: error)
                     span.setAttribute(key: "health.deletions.failed", value: true)
                     return
                 }

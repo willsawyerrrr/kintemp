@@ -24,12 +24,13 @@ final class OperationSpan {
         try Telemetry.$spanContext.withValue(span.context, operation: body)
     }
 
-    /// Sets `outcome` and ends the span, recording `error` scrubbed and setting the error status when `failed`.
+    /// Sets `outcome` and ends the span, recording `error` (`error.type` and `Telemetry.record(_:on:)`) or, when
+    /// `failed`, the error status.
     func end(outcome: String, failed: Bool = false, error: (any Error)? = nil) {
         span.setAttribute(key: "outcome", value: outcome)
         if let error {
             span.setAttribute(key: "error.type", value: error.errorType)
-            Telemetry.record(error.scrubbed, on: span)
+            Telemetry.record(error, on: span)
         } else if failed {
             span.status = .error(description: outcome)
         }
@@ -38,39 +39,26 @@ final class OperationSpan {
 }
 
 extension Telemetry {
-    /// `withSpan`, recording a thrown error only as its `errorType` (`error.type`) and `exportDescription`, never
-    /// its text or `userInfo`; the error is rethrown unchanged.
-    nonisolated(nonsending) static func withScrubbedSpan<T>(
-        _ name: String,
-        kind: SpanKind = .internal,
-        attributes: Log.Attributes = [:],
-        _ operation: nonisolated(nonsending) (any Span) async throws -> T
-    ) async rethrows -> T {
-        let span = startSpan(name, kind, attributes)
-        defer { span.end() }
-        do {
-            return try await $spanContext.withValue(span.context, operation: { try await operation(span) })
-        } catch {
-            span.setAttribute(key: "error.type", value: error.errorType)
-            record(error.scrubbed, on: span)
-            throw error
-        }
-    }
-
-    /// `withScrubbedSpan` as a client span, for a CloudKit call.
+    /// `withSpan` as a client span, for a CloudKit call, adding a thrown error's `errorType` as `error.type`.
     nonisolated(nonsending) static func withCloudKitSpan<T>(
         _ name: String,
         attributes: Log.Attributes = [:],
         _ operation: nonisolated(nonsending) (any Span) async throws -> T
     ) async throws -> T {
-        try await withScrubbedSpan(name, kind: .client, attributes: attributes, operation)
+        try await withSpan(name, kind: .client, attributes: attributes) { span in
+            do {
+                return try await operation(span)
+            } catch {
+                span.setAttribute(key: "error.type", value: error.errorType)
+                throw error
+            }
+        }
     }
 }
 
 extension Error {
     /// The `CKError` code name, else the error's type name: low-cardinality and free of record contents.
     var errorType: String {
-        if let error = self as? ScrubbedError { return error.type }
-        return (self as? CKError).map { "CKError.\($0.code.name)" } ?? String(describing: type(of: self))
+        (self as? CKError).map { "CKError.\($0.code.name)" } ?? String(describing: type(of: self))
     }
 }
