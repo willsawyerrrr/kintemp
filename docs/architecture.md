@@ -278,6 +278,12 @@ View telemetry in Grafana Cloud → Explore: Loki
 `{service_namespace="kintemp"}` for logs (crashes:
 `{service_namespace="kintemp"} | event_name="app.crash"`), Tempo for traces.
 
+The **Services → kintemp / ios** dashboard (request rate, errors, latency,
+logs and MetricKit diagnostics) lives in `grafana/`, platform's
+[`grafana-service`](https://github.com/willsawyerrrr/platform/blob/main/docs/terraform.md)
+module with `kind = "native"`. CI's `grafana` job plans it on pull requests
+and applies it on merge (HCP Terraform workspace `kintemp-grafana`).
+
 ## CloudKit schema
 
 `CloudKit/schema.ckdb` mirrors the Development environment of the

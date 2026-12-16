@@ -23,6 +23,9 @@ household sharing lives in `Core/` behind `HouseholdSync`.
   delegate callbacks; see `docs/architecture.md`). Never log or put in span
   names or attributes temperatures, raw thermometer bytes or profile names
   (health data).
+- `grafana/` — the `ios` Grafana dashboard (platform's `grafana-service`
+  module, HCP Terraform workspace `kintemp-grafana`); CI plans it on pull
+  requests and applies it on merge. Never apply it locally.
 - `Tests/` — Swift Testing suites with real captured fixtures.
 - `docs/protocol.md` — the thermometer's GATT protocol and sync routine.
   `docs/architecture.md` — code structure.
@@ -49,6 +52,7 @@ household sharing lives in `Core/` behind `HouseholdSync`.
   can repeat, so use the UDID).
 - CI (`.github/workflows/ci.yml`) runs `pre-commit` and `ios` on `xcode-27`
   with Xcode 27.2 (`DEVELOPER_DIR`; also in `.xcode-version`; bump together).
+  `grafana` plans `grafana/` on pull requests and applies it on `main`.
   `ios` picks an available iOS 27 or later iPhone simulator by UDID, creating
   one if none exists, and caches DerivedData with platform's `xcode-cache`
   action. The aggregate `CI Status` job `needs` every other job; add new jobs to
