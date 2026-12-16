@@ -91,4 +91,51 @@ private final class SpanRecorder: SpanProcessor, @unchecked Sendable {
         #expect(span?.attributes["outcome"] == .string("disconnected"))
         #expect(span?.status.isError == true)
     }
+
+    @Test func cloudKitSpanExportsNoRecordNames() async throws {
+        let error = partialFailure()
+        #expect(String(describing: error).contains(recordName))
+        var thrown: (any Error)?
+        let spans = await traced {
+            do { try await Telemetry.withCloudKitSpan("cloudkit.scrub") { _ in throw error } } catch { thrown = error }
+        }
+        let span = try #require(spans.first { $0.name == "cloudkit.scrub" })
+        let exported = "\(span.status) \(span.events.map(\.attributes)) \(span.attributes)"
+        #expect(!exported.contains("reading-"))
+        #expect(exported.contains("CKError 2 partialFailure {CKError 11 unknownItem ×2}"))
+        #expect(span.attributes["error.type"] == .string("CKError.partialFailure"))
+        #expect((thrown as? CKError)?.partialErrorsByItemID?.count == 2)
+    }
+
+    @Test func operationSpanExportsNoRecordNames() async {
+        let spans = await traced { OperationSpan("thermometer.scrub").end(outcome: "failed", error: partialFailure()) }
+        let span = spans.first { $0.name == "thermometer.scrub" }
+        #expect(span.map { "\($0.status) \($0.events.map(\.attributes))" }?.contains("reading-") == false)
+        #expect(span?.attributes["error.type"] == .string("CKError.partialFailure"))
+    }
+
+    @Test func logExceptionAttributesCarryCodesOnly() {
+        let attributes = Log.exceptionAttributes(scrubbing: partialFailure())
+        #expect(attributes["exception.type"] == .string("CKError.partialFailure"))
+        #expect(attributes["exception.message"] == .string("CKError 2 partialFailure {CKError 11 unknownItem ×2}"))
+        #expect(Log.exceptionAttributes(scrubbing: nil).isEmpty)
+    }
+
+    @Test func exportDescriptionOmitsNonCloudKitErrorText() {
+        let error = NSError(domain: "com.apple.healthkit", code: 5, userInfo: [NSLocalizedDescriptionKey: "36.4 °C"])
+        #expect(error.exportDescription == "com.apple.healthkit 5")
+        #expect(!String(describing: error.scrubbed as NSError).contains("36.4"))
+    }
+}
+
+private let recordName = "reading-1-1765432100-364"
+
+/// A `CKError.partialFailure` whose partial errors are keyed by reading record IDs, as CloudKit returns them.
+private func partialFailure() -> CKError {
+    let zone = CKRecordZone.ID(zoneName: "Household")
+    let failures: [CKRecord.ID: any Error] = [
+        CKRecord.ID(recordName: recordName, zoneID: zone): CKError(.unknownItem),
+        CKRecord.ID(recordName: "reading-2-1765432200-371", zoneID: zone): CKError(.unknownItem),
+    ]
+    return CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: failures])
 }

@@ -33,7 +33,7 @@ struct KintempApp: App {
         if let cloud {
             Task {
                 for error in await cloud.ensureSubscriptions() {
-                    Log.cloudKit.error("Household subscription failed", error: error)
+                    Log.cloudKit.error("Household subscription failed", cause: error)
                 }
             }
         }

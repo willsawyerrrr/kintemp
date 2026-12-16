@@ -18,11 +18,15 @@ household sharing lives in `Core/` behind `HouseholdSync`.
 - `App/Telemetry/` — platform's Swift telemetry template, copied verbatim;
   bootstrapped in `KintempApp.init` (namespace `kintemp`, service `ios`), which
   also reports MetricKit crashes and hangs. Log through `Log.bluetooth`,
-  `Log.health`, `Log.cloudKit`; trace operations with `Telemetry.withSpan`
-  (`Telemetry.withCloudKitSpan` for CloudKit calls, `OperationSpan` across
-  delegate callbacks; see `docs/architecture.md`). Never log or put in span
-  names or attributes temperatures, raw thermometer bytes or profile names
-  (health data).
+  `Log.health`, `Log.cloudKit`; trace operations with
+  `Telemetry.withScrubbedSpan` (`Telemetry.withCloudKitSpan` for CloudKit
+  calls, `OperationSpan` across delegate callbacks; see
+  `docs/architecture.md`). Never log or put in span names or attributes
+  temperatures, raw thermometer bytes or profile names (health data). Error
+  text can carry them (CloudKit record names encode temperatures): log errors
+  with `error(_:cause:)`, never `error(_:error:)`, and never call
+  `Telemetry.withSpan` directly, so only `exportDescription` (codes and counts)
+  is exported.
 - `grafana/` — the `ios` Grafana dashboard (platform's `grafana-service`
   module, HCP Terraform workspace `kintemp-grafana`); CI plans it on pull
   requests and applies it on merge. Never apply it locally.
