@@ -24,6 +24,12 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
     private var liveQueue: [TemperatureMeasurement] = []
     /// The mask just written and the edits it carries, until the read-back resolves them.
     private var inFlight: (mask: EnabledSlotMask, edits: [Int: Bool])?
+    /// Spans the connection's sync routine, from connecting until the queue poll finishes.
+    private var syncSpan: OperationSpan?
+    /// Spans the enabled-slot mask write in flight, until its read-back resolves it.
+    private var maskSpan: OperationSpan?
+    private var syncedRecords = 0
+    private var syncedReadings = 0
 
     private let temperatureUUID = CBUUID(string: ThermoCare.temperatureMeasurement)
     private let queueUUID = CBUUID(string: ThermoCare.queueHead)
@@ -85,6 +91,8 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
             return log("mask not writable \(target.hex)")
         }
         inFlight = (target, edits)
+        maskSpan = OperationSpan(
+            "thermometer.slot_mask.write", kind: .client, attributes: ["thermometer.slots.edited": .int(edits.count)])
         log("write mask \(target.hex)")
         peripheral.writeValue(target.payload, for: command, type: .withResponse)
     }
@@ -94,13 +102,28 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
         guard let (mask, edits) = inFlight else { return }
         inFlight = nil
         guard read == mask else {
+            endMaskWrite("mismatch", failed: true)
             Log.bluetooth.warning("Enabled-slot mask mismatch after write")
             return log("mask mismatch \(read.hex)")
         }
         pendingEdits = pendingEdits.filter { edits[$0.key] != $0.value }
+        endMaskWrite("verified")
         Log.bluetooth.info("Enabled-slot mask verified", attributes: ["slots.edited": .int(edits.count)])
         log("mask verified")
         if !pendingEdits.isEmpty { readEnabledSlots() }
+    }
+
+    private func endMaskWrite(_ outcome: String, failed: Bool = false, error: Error? = nil) {
+        maskSpan?.end(outcome: outcome, failed: failed, error: error)
+        maskSpan = nil
+    }
+
+    /// Ends the sync span, if one is open, with the readings and records it attributed.
+    private func endSync(_ outcome: String, failed: Bool = false, error: Error? = nil) {
+        syncSpan?.set("thermometer.records", .int(syncedRecords))
+        syncSpan?.set("thermometer.readings", .int(syncedReadings))
+        syncSpan?.end(outcome: outcome, failed: failed, error: error)
+        syncSpan = nil
     }
 
     private func log(_ message: String) { continuation.yield(.log(message)) }
@@ -147,6 +170,11 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
     }
 
     private func didConnect(_ peripheral: CBPeripheral) {
+        endSync("reconnected", failed: true)
+        endMaskWrite("reconnected", failed: true)
+        syncSpan = OperationSpan("thermometer.sync")
+        syncedRecords = 0
+        syncedReadings = 0
         set(.connecting)
         Log.bluetooth.info("Thermometer connected")
         log("connected")
@@ -164,15 +192,18 @@ final class CoreThermometerClient: NSObject, ThermometerClient {
             characteristics[temperatureUUID] != nil, characteristics[profileUUID] != nil
         else {
             Log.bluetooth.error("Thermometer missing characteristics")
+            endSync("missing_characteristics", failed: true)
             log("missing characteristics")
             central.cancelPeripheralConnection(peripheral)
             return
         }
+        syncSpan?.event("characteristics.discovered")
         peripheral.readValue(for: clock)
     }
 
     private func publish(_ update: ReadingAttributor.Update, _ peripheral: CBPeripheral) {
         if !update.readings.isEmpty {
+            syncedReadings += update.readings.count
             Log.bluetooth.info("Readings received", attributes: ["count": .int(update.readings.count)])
         }
         for reading in update.readings { continuation.yield(.reading(reading)) }
@@ -221,6 +252,8 @@ extension CoreThermometerClient: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral disconnected: CBPeripheral, error: Error?) {
         Log.bluetooth.info("Thermometer disconnected", attributes: Log.exceptionAttributes(error))
+        endSync("disconnected", failed: true, error: error)
+        endMaskWrite("disconnected", failed: true, error: error)
         log("disconnected \(error?.localizedDescription ?? "")")
         polling = false
         connectIfPossible()
@@ -266,6 +299,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         guard characteristic.uuid == commandUUID else { return }
         if let error {
             inFlight = nil
+            endMaskWrite("write_failed", error: error)
             Log.bluetooth.error("Enabled-slot mask write failed", error: error)
             return log("mask write failed \(error.localizedDescription)")
         }
@@ -275,11 +309,19 @@ extension CoreThermometerClient: CBPeripheralDelegate {
     func peripheral(
         _ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?
     ) {
+        guard let syncSpan else { return didUpdateValue(peripheral, characteristic, error) }
+        syncSpan.withCurrent { didUpdateValue(peripheral, characteristic, error) }
+    }
+
+    private func didUpdateValue(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic, _ error: Error?) {
         if let error {
             Log.bluetooth.error(
                 "Characteristic read failed", error: error,
                 attributes: ["characteristic": .string(characteristic.uuid.uuidString)])
             log("error on \(characteristic.uuid): \(error.localizedDescription)")
+            if characteristic.uuid == clockUUID || (characteristic.uuid == queueUUID && polling) {
+                endSync("read_failed", error: error)
+            }
             return
         }
         let data = characteristic.value ?? Data()
@@ -287,11 +329,13 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         case clockUUID:
             guard data.count == 4 else {
                 malformed("clock", data)
+                endSync("malformed_clock", failed: true)
                 return log("bad clock \(data.hex)")
             }
             let clock = Double(data.uint32BE(at: 0))
             let offset = now().timeIntervalSince1970.rounded() - clock
             log("clock \(Int(clock)) offset \(Int(offset))s")
+            syncSpan?.event("clock.read")
             attributor.beginSession(clockOffset: offset)
             polling = true
             pollQueue(peripheral)
@@ -305,9 +349,11 @@ extension CoreThermometerClient: CBPeripheralDelegate {
                 log("bad record \(data.hex)")
                 guard polling else { return }
                 polling = false
-                return publish(attributor.finishPolling(), peripheral)
+                publish(attributor.finishPolling(), peripheral)
+                return endSync("malformed_record", failed: true)
             }
             if case .record(let record) = read {
+                if polling { syncedRecords += 1 }
                 log("record ts=\(record.timestamp) idx=\(record.index) profile=\(record.profile)")
             }
             guard polling else { return }
@@ -317,10 +363,12 @@ extension CoreThermometerClient: CBPeripheralDelegate {
                 pollQueue(peripheral)
             } else {
                 polling = false
+                endSync("completed")
                 log("queue empty")
             }
         case enabledSlotsUUID:
             guard let mask = EnabledSlotMask(data) else {
+                if inFlight != nil { endMaskWrite("malformed", failed: true) }
                 inFlight = nil
                 malformed("mask", data)
                 return log("bad mask \(data.hex)")

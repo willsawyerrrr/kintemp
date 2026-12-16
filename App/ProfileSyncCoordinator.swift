@@ -22,18 +22,28 @@ final class ProfileSyncCoordinator {
     @discardableResult
     func flush() async -> Bool {
         guard !isFlushing else { return false }
+        guard !book.pendingUploads.isEmpty else { return true }
         isFlushing = true
         defer { isFlushing = false }
-        while let profile = book.pendingUploads.first {
-            do {
-                book.finishUpload(of: profile, result: try await sync.uploadProfile(profile))
-            } catch {
-                Log.cloudKit.error("Household profile upload failed", error: error, attributes: ["slot": .int(profile.slot)])
-                log("profile \(profile.slot) not saved to the household, will retry: \(error)")
-                return false
+        return await Telemetry.withSpan("household.profiles.push") { span in
+            var uploaded = 0
+            defer { span.setAttribute(key: "household.profiles.uploaded", value: uploaded) }
+            while let profile = book.pendingUploads.first {
+                do {
+                    book.finishUpload(of: profile, result: try await sync.uploadProfile(profile))
+                } catch {
+                    Log.cloudKit.error(
+                        "Household profile upload failed", error: error, attributes: ["slot": .int(profile.slot)])
+                    log("profile \(profile.slot) not saved to the household, will retry: \(error)")
+                    span.setAttribute(key: "outcome", value: "failed")
+                    span.status = .error(description: "failed")
+                    return false
+                }
+                uploaded += 1
             }
+            span.setAttribute(key: "outcome", value: "completed")
+            return true
         }
-        return true
     }
 
     /// Merges profile changes the last household fetch saw; returns whether any name or flag changed.

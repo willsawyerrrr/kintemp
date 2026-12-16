@@ -95,7 +95,10 @@ final class HealthSync {
         let task = Task { @MainActor in
             if writer.writeStatus() == .notDetermined {
                 do {
-                    try await writer.requestAuthorization()
+                    try await Telemetry.withSpan("health.authorization.request") { span in
+                        try await writer.requestAuthorization()
+                        span.setAttribute(key: "health.write_status", value: "\(writer.writeStatus())")
+                    }
                     Log.health.info(
                         "Health authorization requested", attributes: ["status": .string("\(writer.writeStatus())")])
                 } catch {
@@ -122,41 +125,54 @@ final class HealthSync {
         guard !isFlushing, !pending.isEmpty || !pendingDeletions.isEmpty else { return }
         isFlushing = true
         defer { isFlushing = false }
-        await requestAccess()
-        var writes = 0
-        for sample in pending {
-            guard pending.contains(sample) else { continue }
-            do {
-                try await writer.write(sample)
-            } catch {
-                Log.health.error("Health write failed", error: error)
-                continue
+        await Telemetry.withSpan("health.flush") { span in
+            await requestAccess()
+            span.setAttribute(key: "health.write_status", value: "\(writer.writeStatus())")
+            var writes = 0
+            var failures = 0
+            for sample in pending {
+                guard pending.contains(sample) else { continue }
+                do {
+                    try await writer.write(sample)
+                } catch {
+                    Log.health.error("Health write failed", error: error)
+                    failures += 1
+                    continue
+                }
+                pending.removeAll { $0.name == sample.name }
+                written.insert(sample.name)
+                writes += 1
+                persist()
             }
-            pending.removeAll { $0.name == sample.name }
-            written.insert(sample.name)
-            writes += 1
-            persist()
-        }
-        if writes > 0 { Log.health.info("Health samples written", attributes: ["count": .int(writes)]) }
-        guard writer.writeStatus() == .authorized else {
-            if !pendingDeletions.isEmpty {
-                Log.health.warning(
-                    "Health deletions dropped without write access", attributes: ["count": .int(pendingDeletions.count)])
-            }
-            pendingDeletions = []
-            persist()
-            return
-        }
-        while let name = pendingDeletions.first {
-            do {
-                try await writer.delete(name: name)
-            } catch {
-                Log.health.error("Health deletion failed", error: error)
+            span.setAttribute(key: "health.samples.written", value: writes)
+            span.setAttribute(key: "health.samples.failed", value: failures)
+            if writes > 0 { Log.health.info("Health samples written", attributes: ["count": .int(writes)]) }
+            guard writer.writeStatus() == .authorized else {
+                if !pendingDeletions.isEmpty {
+                    Log.health.warning(
+                        "Health deletions dropped without write access",
+                        attributes: ["count": .int(pendingDeletions.count)])
+                }
+                span.setAttribute(key: "health.deletions.dropped", value: pendingDeletions.count)
+                pendingDeletions = []
+                persist()
                 return
             }
-            pendingDeletions.removeAll { $0 == name }
-            Log.health.info("Health sample deleted")
-            persist()
+            var deletions = 0
+            defer { span.setAttribute(key: "health.deletions.completed", value: deletions) }
+            while let name = pendingDeletions.first {
+                do {
+                    try await writer.delete(name: name)
+                } catch {
+                    Log.health.error("Health deletion failed", error: error)
+                    span.setAttribute(key: "health.deletions.failed", value: true)
+                    return
+                }
+                pendingDeletions.removeAll { $0 == name }
+                deletions += 1
+                Log.health.info("Health sample deleted")
+                persist()
+            }
         }
     }
 
