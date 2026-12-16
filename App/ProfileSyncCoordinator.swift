@@ -25,7 +25,7 @@ final class ProfileSyncCoordinator {
         guard !book.pendingUploads.isEmpty else { return true }
         isFlushing = true
         defer { isFlushing = false }
-        return await Telemetry.withScrubbedSpan("household.profiles.push") { span in
+        return await Telemetry.withSpan("household.profiles.push") { span in
             var uploaded = 0
             defer { span.setAttribute(key: "household.profiles.uploaded", value: uploaded) }
             while let profile = book.pendingUploads.first {
@@ -33,7 +33,7 @@ final class ProfileSyncCoordinator {
                     book.finishUpload(of: profile, result: try await sync.uploadProfile(profile))
                 } catch {
                     Log.cloudKit.error(
-                        "Household profile upload failed", cause: error, attributes: ["slot": .int(profile.slot)])
+                        "Household profile upload failed", error: error, attributes: ["slot": .int(profile.slot)])
                     log("profile \(profile.slot) not saved to the household, will retry: \(error)")
                     span.setAttribute(key: "outcome", value: "failed")
                     span.status = .error(description: "failed")

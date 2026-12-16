@@ -251,7 +251,7 @@ extension CoreThermometerClient: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral disconnected: CBPeripheral, error: Error?) {
-        Log.bluetooth.info("Thermometer disconnected", attributes: Log.exceptionAttributes(scrubbing: error))
+        Log.bluetooth.info("Thermometer disconnected", attributes: Log.exceptionAttributes(error))
         endSync("disconnected", failed: true, error: error)
         endMaskWrite("disconnected", failed: true, error: error)
         log("disconnected \(error?.localizedDescription ?? "")")
@@ -260,7 +260,7 @@ extension CoreThermometerClient: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: Error?) {
-        Log.bluetooth.error("Thermometer connection failed", cause: error)
+        Log.bluetooth.error("Thermometer connection failed", error: error)
         log("connect failed \(error?.localizedDescription ?? "")")
         connectIfPossible()
     }
@@ -286,7 +286,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         _ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?
     ) {
         if let error {
-            Log.bluetooth.error("Temperature subscription failed", cause: error)
+            Log.bluetooth.error("Temperature subscription failed", error: error)
             log("subscribe failed \(error.localizedDescription)")
         } else if characteristic.uuid == temperatureUUID, characteristic.isNotifying {
             set(.connected)
@@ -300,7 +300,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
         if let error {
             inFlight = nil
             endMaskWrite("write_failed", error: error)
-            Log.bluetooth.error("Enabled-slot mask write failed", cause: error)
+            Log.bluetooth.error("Enabled-slot mask write failed", error: error)
             return log("mask write failed \(error.localizedDescription)")
         }
         if let mask = characteristics[enabledSlotsUUID] { peripheral.readValue(for: mask) }
@@ -316,7 +316,7 @@ extension CoreThermometerClient: CBPeripheralDelegate {
     private func didUpdateValue(_ peripheral: CBPeripheral, _ characteristic: CBCharacteristic, _ error: Error?) {
         if let error {
             Log.bluetooth.error(
-                "Characteristic read failed", cause: error,
+                "Characteristic read failed", error: error,
                 attributes: ["characteristic": .string(characteristic.uuid.uuidString)])
             log("error on \(characteristic.uuid): \(error.localizedDescription)")
             if characteristic.uuid == clockUUID || (characteristic.uuid == queueUUID && polling) {

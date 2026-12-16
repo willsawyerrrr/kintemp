@@ -247,21 +247,20 @@ pull, upload, subscription and sharing outcomes. Telemetry never carries
 temperatures, raw characteristic bytes or profile names; the in-app debug log
 is separate and stays on the device.
 
-Spans time the key operations. `App/Spans.swift` adds
-`Telemetry.withScrubbedSpan` (Core and App are one module), its client-span
-form `Telemetry.withCloudKitSpan` for CloudKit calls, and `OperationSpan`, for
-operations spread across CoreBluetooth delegate callbacks. Every span carries
-counts, outcomes and error codes only.
+Spans time the key operations. Core calls `Telemetry.withSpan` directly (Core
+and App are one module); `App/Spans.swift` adds `Telemetry.withCloudKitSpan` (a
+client span that sets `error.type` to the `CKError` code when it throws) and
+`OperationSpan`, for operations spread across CoreBluetooth delegate callbacks.
+Every span carries counts, outcomes and error codes only.
 
 Error text can carry health data: a `CKError.partialFailure`'s description
 lists the record IDs of its partial errors, and reading record names encode
-temperatures. So nothing exports an error's text or `userInfo`.
-`App/ScrubbedError.swift` reduces an error to `exportDescription`, its codes
-and counts (e.g. `CKError 2 partialFailure {CKError 11 unknownItem ×3}`, else
-`<domain> <code>`). A failing span records `error.type` and an exception event
-and status from that scrubbed error, and rethrows the original;
-`Log.error(_:cause:)` sets `exception.type` and `exception.message` the same
-way. The alert and the in-app debug log, which stay on the device, keep
+temperatures. The telemetry template never exports an error's text or
+`userInfo`: a failing span's exception event and status, and
+`Log.error(_:error:)`'s `exception.message`, carry only `exportDescription`,
+its codes and counts (e.g. `CKError 2 partialFailure {CKError 11 unknownItem ×3}`,
+else `<domain> <code>`), and `exception.type` is the Swift type name. The alert
+and the in-app debug log, which stay on the device, keep
 `cloudKitDescription`'s full text.
 
 | Span                            | Kind     | Attributes                                                                                                                                                                                                                                                                                                             |
@@ -283,7 +282,8 @@ way. The alert and the in-app debug log, which stay on the device, keep
 | `cloudkit.share.prepare`        | client   | `cloudkit.account_status`, `cloudkit.database`, `outcome` (`created`, `reused`)                                                                                                                                                                                                                                        |
 | `cloudkit.share.accept`         | client   |                                                                                                                                                                                                                                                                                                                        |
 
-Failed spans have the error status and `error.type`.
+Failed spans have the error status and, for `cloudkit.*` spans and
+`OperationSpan`s ended with an error, `error.type`.
 
 View telemetry in Grafana Cloud → Explore: Loki
 `{service_namespace="kintemp"}` for logs (crashes:
