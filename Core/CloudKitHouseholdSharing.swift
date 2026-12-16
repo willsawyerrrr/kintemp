@@ -14,7 +14,7 @@ final class CloudKitHouseholdSharing: HouseholdSharing {
 
     func prepareShare() async throws -> CKShare {
         do {
-            return try await Telemetry.withCloudKitSpan("cloudkit.share.prepare") { span in
+            return try await Telemetry.withSpan("cloudkit.share.prepare", kind: .client) { span in
                 try await createShare { key, value in span.setAttribute(key: key, value: value) }
             }
         } catch {
@@ -69,7 +69,7 @@ final class CloudKitHouseholdSharing: HouseholdSharing {
     }
 
     func accept(_ metadata: CKShare.Metadata) async throws {
-        _ = try await Telemetry.withCloudKitSpan("cloudkit.share.accept") { _ in try await container.accept(metadata) }
+        _ = try await Telemetry.withSpan("cloudkit.share.accept", kind: .client) { _ in try await container.accept(metadata) }
         Log.cloudKit.info("Household share accepted")
     }
 }

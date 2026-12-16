@@ -26,8 +26,7 @@ extension CloudKitHouseholdSync {
                 shared: CloudKitSubscriptionDatabase(database: container.sharedCloudDatabase))
             span.setAttribute(key: "cloudkit.failures", value: errors.count)
             if let error = errors.first {
-                span.setAttribute(key: "error.type", value: error.errorType)
-                span.status = .error(description: "\(errors.count) subscription failures")
+                Telemetry.record(error, on: span)
             }
             return errors
         }

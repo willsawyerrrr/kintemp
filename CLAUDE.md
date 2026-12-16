@@ -19,7 +19,7 @@ household sharing lives in `Core/` behind `HouseholdSync`.
   bootstrapped in `KintempApp.init` (namespace `kintemp`, service `ios`), which
   also reports MetricKit crashes and hangs. Log through `Log.bluetooth`,
   `Log.health`, `Log.cloudKit`; trace operations with `Telemetry.withSpan`
-  (`Telemetry.withCloudKitSpan` for CloudKit calls, `OperationSpan` across
+  (`kind: .client` for CloudKit calls, `OperationSpan` across
   delegate callbacks; see `docs/architecture.md`). Never log or put in span
   names or attributes temperatures, raw thermometer bytes or profile names
   (health data). Error text can carry them (CloudKit record names encode

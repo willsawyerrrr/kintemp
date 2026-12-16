@@ -248,9 +248,9 @@ temperatures, raw characteristic bytes or profile names; the in-app debug log
 is separate and stays on the device.
 
 Spans time the key operations. Core calls `Telemetry.withSpan` directly (Core
-and App are one module); `App/Spans.swift` adds `Telemetry.withCloudKitSpan` (a
-client span that sets `error.type` to the `CKError` code when it throws) and
-`OperationSpan`, for operations spread across CoreBluetooth delegate callbacks.
+and App are one module), with `kind: .client` for CloudKit calls;
+`App/Spans.swift` adds `OperationSpan`, for operations spread across
+CoreBluetooth delegate callbacks.
 Every span carries counts, outcomes and error codes only.
 
 Error text can carry health data: a `CKError.partialFailure`'s description
@@ -259,7 +259,9 @@ temperatures. The telemetry template never exports an error's text or
 `userInfo`: a failing span's exception event and status, and
 `Log.error(_:error:)`'s `exception.message`, carry only `exportDescription`,
 its codes and counts (e.g. `CKError 2 partialFailure {CKError 11 unknownItem ×3}`,
-else `<domain> <code>`), and `exception.type` is the Swift type name. The alert
+else `<domain> <code>`), and `exception.type` is the error's type (`CKError`,
+`CBError` and other Apple domains by their Swift type, else the domain or
+Swift type name). The alert
 and the in-app debug log, which stay on the device, keep
 `cloudKitDescription`'s full text.
 
@@ -282,8 +284,10 @@ and the in-app debug log, which stay on the device, keep
 | `cloudkit.share.prepare`        | client   | `cloudkit.account_status`, `cloudkit.database`, `outcome` (`created`, `reused`)                                                                                                                                                                                                                                        |
 | `cloudkit.share.accept`         | client   |                                                                                                                                                                                                                                                                                                                        |
 
-Failed spans have the error status and, for `cloudkit.*` spans and
-`OperationSpan`s ended with an error, `error.type`.
+Failed spans have the error status and, when they fail with an error, `error.type`:
+`CKError.<code name>` for a `CKError` (e.g. `CKError.partialFailure`),
+`<type> <code>` for other Apple errors (e.g. `CBError 6`), else the Swift type
+name. `cloudkit.subscriptions.ensure` records its first failure.
 
 View telemetry in Grafana Cloud → Explore: Loki
 `{service_namespace="kintemp"}` for logs (crashes:

@@ -26,7 +26,7 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
 
     func upload(_ reading: SyncReading) async throws {
         let (database, zoneID) = try await resolveLocation()
-        try await Telemetry.withCloudKitSpan("cloudkit.reading.save") { span in
+        try await Telemetry.withSpan("cloudkit.reading.save", kind: .client) { span in
             let record = Self.record(for: reading, in: zoneID)
             let (saveResults, _) = try await database.modifyRecords(
                 saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged)
@@ -40,7 +40,7 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
 
     func delete(recordName: String) async throws {
         let (database, zoneID) = try await resolveLocation()
-        try await Telemetry.withCloudKitSpan("cloudkit.reading.delete") { span in
+        try await Telemetry.withSpan("cloudkit.reading.delete", kind: .client) { span in
             let (_, deleteResults) = try await database.modifyRecords(
                 saving: [], deleting: [CKRecord.ID(recordName: recordName, zoneID: zoneID)])
             for result in deleteResults.values {
@@ -53,7 +53,7 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
 
     func fetchChanges() async throws -> HouseholdChanges {
         let (database, zoneID) = try await resolveLocation()
-        return try await Telemetry.withCloudKitSpan("cloudkit.changes.fetch") { span in
+        return try await Telemetry.withSpan("cloudkit.changes.fetch", kind: .client) { span in
             let fetch = try await fetchChanges(database, zoneID)
             span.setAttribute(key: "cloudkit.pages", value: fetch.pages)
             span.setAttribute(key: "cloudkit.token_expired", value: fetch.tokenExpired)
@@ -121,7 +121,7 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
 
     func uploadProfile(_ profile: Profile) async throws -> ProfileChange {
         let (database, zoneID) = try await resolveLocation()
-        return try await Telemetry.withCloudKitSpan("cloudkit.profile.save") { span in
+        return try await Telemetry.withSpan("cloudkit.profile.save", kind: .client) { span in
             var record = Self.profileRecord(for: profile, in: zoneID)
             for attempt in 1...3 {
                 span.setAttribute(key: "cloudkit.attempts", value: attempt)
@@ -227,7 +227,7 @@ final class CloudKitHouseholdSync: HouseholdSync, ProfileSync {
     /// The shared zone when this phone is a member; otherwise the zone this phone owns, created on demand.
     private func resolveLocation() async throws -> (database: CKDatabase, zoneID: CKRecordZone.ID) {
         if let location { return location }
-        let resolved = try await Telemetry.withCloudKitSpan("cloudkit.zone.resolve") { span in
+        let resolved = try await Telemetry.withSpan("cloudkit.zone.resolve", kind: .client) { span in
             let shared = try await container.sharedCloudDatabase.allRecordZones()
                 .first { $0.zoneID.zoneName == Self.zoneName }
             span.setAttribute(key: "cloudkit.database", value: shared == nil ? "private" : "shared")
